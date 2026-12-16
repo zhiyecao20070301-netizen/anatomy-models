@@ -97,9 +97,10 @@ canvas{position:absolute;inset:0;display:block;width:100%;height:100%;touch-acti
   var scene = new THREE.Scene();
   // 与线上原版同一套布光（原版 r16x 物理光照，这里 r147 旧式光照按 1/π 折算，观感一致）
   var K = 1 / Math.PI;
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x3a352f, 1.0 * K));
-  var l1 = new THREE.DirectionalLight(0xffffff, 2.0 * K); l1.position.set(2.5, 3.5, 4); scene.add(l1);
-  var l2 = new THREE.DirectionalLight(0xbfd4ff, 0.9 * K); l2.position.set(-3.5, 1.5, -3); scene.add(l2);
+  function lin(hex) { return new THREE.Color(hex).convertSRGBToLinear(); }
+  scene.add(new THREE.HemisphereLight(lin(0xffffff), lin(0x3a352f), 1.0 * K));
+  var l1 = new THREE.DirectionalLight(lin(0xffffff), 2.0 * K); l1.position.set(2.5, 3.5, 4); scene.add(l1);
+  var l2 = new THREE.DirectionalLight(lin(0xbfd4ff), 0.9 * K); l2.position.set(-3.5, 1.5, -3); scene.add(l2);
 
   var camera = new THREE.PerspectiveCamera(36, 1, 0.001, 100);
   var root = new THREE.Group(), pivot = new THREE.Group(), holder = new THREE.Group();
