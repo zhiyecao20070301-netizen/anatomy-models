@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>骨骼模型预览</title>
+<meta name="description" content="人体头骨、胸腔骨骼与盆骨三维模型：任意方向自由翻转、放大细看。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d0f11'/%3E%3Cpath d='M16 5l9 5v12l-9 5-9-5V10z' fill='none' stroke='%23e3d5b8' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M7 10l9 5 9-5M16 15v12' fill='none' stroke='%23e3d5b8' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+[hidden]{display:none!important}
+body{background:#0d0f11;color:#ece7dd;font-family:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:15px;line-height:1.5;overflow:hidden;-webkit-tap-highlight-color:transparent}
+main{position:fixed;inset:0;background:radial-gradient(120% 90% at 50% 38%,#1a1e22,#0d0f11 72%)}
+canvas{position:absolute;inset:0;display:block;width:100%;height:100%;touch-action:none}
+#bar{position:absolute;top:0;left:0;right:0;padding:calc(16px + env(safe-area-inset-top)) 20px 0;pointer-events:none}
+#bar h1{margin:0;font-size:17px;font-weight:600;letter-spacing:.02em}
+#bar p{margin:4px 0 0;color:#9aa1a9;font-size:13px}
+#bar .hint{margin-top:6px;font-size:12px;opacity:.85}
+#status{position:absolute;top:50%;left:50%;width:min(320px,76vw);transform:translate(-50%,-50%);color:#9aa1a9;font-size:14px;text-align:center;transition:opacity .18s ease}
+#status[data-state=idle]{opacity:0;pointer-events:none}
+#status[data-state=error]{color:#ece7dd}
+#status p{margin:0}
+#retry{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin-top:14px;padding:8px 18px;border:1px solid #e3d5b8;border-radius:14px;background:transparent;color:#e3d5b8;font:inherit;font-size:14px;cursor:pointer}
+#dock{position:absolute;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));display:grid;gap:10px;width:min(520px,calc(100vw - 24px));padding:10px;transform:translateX(-50%);border:1px solid #2b3037;border-radius:14px;background:rgba(26,30,34,.88);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.tabs,.tools{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+#dock button,#dock a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 6px;border:1px solid transparent;border-radius:14px;background:transparent;color:#ece7dd;font:inherit;font-size:14px;text-decoration:none;cursor:pointer;transition:background-color .18s ease,border-color .18s ease,color .18s ease}
+.tabs button[aria-pressed=true]{background:#e3d5b8;color:#17130c;font-weight:600}
+.tools button,.tools a{border-color:#2b3037}
+.tools button[aria-pressed=true]{border-color:#e3d5b8;color:#e3d5b8}
+#dock button:focus-visible,#dock a:focus-visible{outline:2px solid #e3d5b8;outline-offset:2px}
+@media(min-width:720px){#dock{grid-template-columns:1.4fr 1fr;align-items:center;width:min(760px,calc(100vw - 48px))}}
+@media(prefers-reduced-motion:reduce){#status,#dock button,#dock a{transition-duration:.01ms}}
+</style>
+</head>
+<body>
+<main>
+<canvas id="v" aria-label="三维模型预览"></canvas>
+<header id="bar">
+<h1>骨骼模型预览</h1>
+<p id="meta">人体头骨模型 · 5.0 MB</p>
+<p class="hint">拖动 = 任意方向翻转 · 滚轮 = 放大缩小 · 右键拖动 = 平移</p>
+</header>
+<div id="status" role="status" data-state="loading"><p id="stext">正在加载…</p><button id="retry" hidden>重试</button></div>
+<div id="dock">
+<div class="tabs" role="group" aria-label="选择模型">
+<button data-model="skull" aria-pressed="true">头骨</button>
+<button data-model="thorax" aria-pressed="false">胸腔骨骼</button>
+<button data-model="pelvis" aria-pressed="false">盆骨</button>
+</div>
+<div class="tools">
+<button id="auto" aria-pressed="true">自动旋转</button>
+<button id="reset">复位视角</button>
+<a id="dl" href="models/skull.glb" download>下载模型</a>
+</div>
+</div>
+</main>
+<noscript>需要启用 JavaScript 才能查看三维模型。</noscript>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
+<script>
+(function () {
+  'use strict';
+  var MODELS = {
+    skull: { name: '人体头骨模型', size: '5.0 MB' },
+    thorax: { name: '人体胸腔骨骼', size: '5.6 MB' },
+    pelvis: { name: '人体盆骨', size: '8.2 MB' }
+  };
+  var canvas = document.getElementById('v');
+  var bar = document.getElementById('bar');
+  var dock = document.getElementById('dock');
+  var meta = document.getElementById('meta');
+  var statusBox = document.getElementById('status');
+  var stext = document.getElementById('stext');
+  var retryBtn = document.getElementById('retry');
+  var dl = document.getElementById('dl');
+  var autoBtn = document.getElementById('auto');
+  var resetBtn = document.getElementById('reset');
+  var tabs = [].slice.call(document.querySelectorAll('[data-model]'));
+
+  function fail(msg) {
+    statusBox.dataset.state = 'error';
+    stext.textContent = msg;
+  }
+  if (!window.THREE || !window.THREE.GLTFLoader) {
+    fail('显示组件没能加载（可能是网络问题），刷新页面重试。');
+    return;
+  }
+  var renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+  } catch (e) { fail('这个浏览器没能开启 3D 显示（WebGL）。'); return; }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+
+  var scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x35404a, 1.15));
+  var l1 = new THREE.DirectionalLight(0xfff3dd, 2.0); l1.position.set(2.6, 3.6, 4.2); scene.add(l1);
+  var l2 = new THREE.DirectionalLight(0xbcd2ff, 0.85); l2.position.set(-3.6, 1.4, 2.4); scene.add(l2);
+  var l3 = new THREE.DirectionalLight(0xffffff, 0.7); l3.position.set(-2.2, -2.6, -3.4); scene.add(l3);
+
+  var camera = new THREE.PerspectiveCamera(36, 1, 0.001, 100);
+  var root = new THREE.Group(), pivot = new THREE.Group(), holder = new THREE.Group();
+  root.add(pivot); pivot.add(holder); scene.add(root);
+
+  var loader = new THREE.GLTFLoader();
+  var state = {
+    key: null, token: 0, radius: .1, nearLimit: .01, fitDistance: 1, distance: 1,
+    target: new THREE.Vector3(0, 0, 0), autoRotate: true, lastInteraction: 0, ready: false
+  };
+  var bandTop = 0, bandHeight = 1;
+
+  function layout() {
+    var w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    var top = Math.max(bar.getBoundingClientRect().bottom, 0);
+    var bottom = Math.min(dock.getBoundingClientRect().top, h);
+    bandTop = top;
+    bandHeight = Math.max(bottom - top, h * .34);
+    camera.aspect = w / h;
+    camera.setViewOffset(w, h, 0, h / 2 - (bandTop + bandHeight / 2), w, h);
+    camera.updateProjectionMatrix();
+  }
+  function updateCamera() {
+    var d = state.distance;
+    camera.position.set(state.target.x, state.target.y, state.target.z + d);
+    camera.lookAt(state.target);
+    camera.near = Math.max(d * .008, .00015);
+    camera.far = Math.max(d * 30, state.radius * 40);
+    camera.updateProjectionMatrix();
+  }
+  function fitDistanceFor(radius) {
+    var w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
+    var vFov = camera.fov * Math.PI / 180;
+    var hFov = 2 * Math.atan(Math.tan(vFov / 2) * (w / h));
+    var bandRatio = Math.min(Math.max(bandHeight / h, .2), 1);
+    return Math.max(radius / (Math.tan(vFov / 2) * bandRatio), radius / Math.tan(hFov / 2)) * 1.06;
+  }
+  function clampDistance(d) {
+    return Math.min(Math.max(d, state.nearLimit || state.radius * .12), state.fitDistance * 4.5);
+  }
+  var tween = null;
+  function startTween(q) {
+    tween = { from: pivot.quaternion.clone(), to: q.clone(), start: performance.now(), duration: 420 };
+  }
+  function stepTween(t) {
+    if (!tween) return;
+    var k = Math.min((t - tween.start) / tween.duration, 1);
+    var e = k < .5 ? 2 * k * k : -1 + (4 - 2 * k) * k;
+    pivot.quaternion.copy(tween.from).slerp(tween.to, e);
+    if (k >= 1) tween = null;
+  }
+  function resetView(instant) {
+    var q = new THREE.Quaternion();
+    if (instant) { pivot.quaternion.copy(q); } else { startTween(q); }
+    state.target.set(0, 0, 0);
+    state.distance = clampDistance(state.fitDistance);
+    updateCamera();
+  }
+  function disposeObject(obj) {
+    obj.traverse(function (n) {
+      if (n.geometry) n.geometry.dispose();
+      var mats = [].concat(n.material || []);
+      mats.forEach(function (m) {
+        Object.keys(m).forEach(function (k) { if (m[k] && m[k].isTexture) m[k].dispose(); });
+        m.dispose();
+      });
+    });
+  }
+  function normalize(gltf, key) {
+    var model = gltf.scene;
+    if (key === 'pelvis') {
+      model.traverse(function (n) {
+        if (n.isMesh) { n.quaternion.identity(); n.position.set(0, 0, 0); }
+      });
+    }
+    model.updateWorldMatrix(true, true);
+    var box = new THREE.Box3().setFromObject(model);
+    var center = box.getCenter(new THREE.Vector3());
+    var size = box.getSize(new THREE.Vector3());
+    while (holder.children.length) holder.remove(holder.children[0]);
+    model.position.sub(center);
+    holder.add(model);
+    return { radius: Math.max(size.length() / 2, .01), maxHalf: Math.max(size.x, size.y, size.z) / 2 };
+  }
+  function swap(gltf, key) {
+    if (holder.children.length) { var old = holder.children[0]; holder.remove(old); disposeObject(old); }
+    state.key = key;
+    var f = normalize(gltf, key);
+    state.radius = f.radius;
+    state.nearLimit = Math.max(f.maxHalf * 1.1, f.radius * .12);
+    state.fitDistance = fitDistanceFor(state.radius);
+    resetView(true);
+    state.ready = true;
+    statusBox.dataset.state = 'idle';
+    retryBtn.hidden = true;
+    dl.href = 'models/' + key + '.glb';
+    dl.setAttribute('download', key + '.glb');
+  }
+  function loadModel(key) {
+    var info = MODELS[key] || MODELS.skull;
+    var token = ++state.token;
+    state.ready = false;
+    statusBox.dataset.state = 'loading';
+    stext.textContent = '正在加载' + info.name + '…';
+    meta.textContent = info.name + ' · ' + info.size;
+    document.title = info.name + ' · 骨骼模型预览';
+    loader.load('models/' + key + '.glb', function (gltf) {
+      if (token !== state.token) return;
+      swap(gltf, key);
+    }, undefined, function (err) {
+      if (token !== state.token) return;
+      fail(info.name + '没能加载，检查一下网络再点「重试」。');
+      if (window.console) console.error(err);
+    });
+  }
+
+  var pointers = new Map(), drag = null;
+  function mark() { state.lastInteraction = performance.now(); }
+  function rotateBy(dx, dy) {
+    var q = new THREE.Quaternion(), k = .008;
+    if (dx) { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), dx * k); pivot.quaternion.premultiply(q); }
+    if (dy) { q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), dy * k); pivot.quaternion.premultiply(q); }
+    pivot.quaternion.normalize();
+    tween = null;
+  }
+  function panBy(dx, dy) {
+    var h = canvas.clientHeight || 1;
+    var s = 2 * Math.tan(camera.fov * Math.PI / 360) * state.distance / h;
+    state.target.x -= dx * s; state.target.y += dy * s;
+    updateCamera();
+  }
+  function zoomBy(f) { state.distance = clampDistance(state.distance * f); updateCamera(); }
+  canvas.addEventListener('pointerdown', function (e) {
+    if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    mark();
+    if (pointers.size === 1) {
+      drag = { x: e.clientX, y: e.clientY, mode: (e.button === 2 || e.shiftKey || e.ctrlKey || e.metaKey) ? 'pan' : 'rotate' };
+    } else if (pointers.size === 2) {
+      var p = [].slice.call(pointers.values());
+      drag = { mode: 'pinch', dist: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y), cx: (p[0].x + p[1].x) / 2, cy: (p[0].y + p[1].y) / 2 };
+    }
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    mark();
+    if (pointers.size >= 2) {
+      var p = [].slice.call(pointers.values());
+      var d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+      var cx = (p[0].x + p[1].x) / 2, cy = (p[0].y + p[1].y) / 2;
+      if (drag && drag.mode === 'pinch') { if (drag.dist > 0 && d > 0) zoomBy(drag.dist / d); panBy(cx - drag.cx, cy - drag.cy); }
+      drag = { mode: 'pinch', dist: d, cx: cx, cy: cy };
+      return;
+    }
+    if (!drag) return;
+    var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.mode === 'pan') panBy(dx, dy); else rotateBy(dx, dy);
+  });
+  function endPointer(e) {
+    pointers.delete(e.pointerId);
+    if (pointers.size === 0) drag = null;
+    else if (pointers.size === 1) { var p = [].slice.call(pointers.values())[0]; drag = { x: p.x, y: p.y, mode: 'rotate' }; }
+    mark();
+  }
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+  canvas.addEventListener('lostpointercapture', endPointer);
+  canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  canvas.addEventListener('wheel', function (e) {
+    e.preventDefault(); mark();
+    zoomBy(Math.exp(e.deltaY * (e.deltaMode === 1 ? .05 : .0012)));
+  }, { passive: false });
+
+  tabs.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var key = btn.dataset.model;
+      tabs.forEach(function (t) { t.setAttribute('aria-pressed', String(t === btn)); });
+      if (history.replaceState) history.replaceState(null, '', '?model=' + key);
+      loadModel(key);
+    });
+  });
+  autoBtn.addEventListener('click', function () {
+    state.autoRotate = !state.autoRotate;
+    autoBtn.setAttribute('aria-pressed', String(state.autoRotate));
+    mark();
+  });
+  resetBtn.addEventListener('click', function () { resetView(false); mark(); });
+  retryBtn.addEventListener('click', function () { if (state.key) loadModel(state.key); });
+
+  var last = performance.now();
+  (function frame() {
+    var t = performance.now();
+    var dt = Math.min((t - last) / 1000, .1);
+    last = t;
+    stepTween(t);
+    if (state.autoRotate && !tween && pointers.size === 0 && t - state.lastInteraction > 1200) {
+      var q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dt * .38);
+      pivot.quaternion.premultiply(q);
+      pivot.quaternion.normalize();
+    }
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  })();
+
+  window.addEventListener('resize', function () {
+    layout();
+    if (state.key) { state.fitDistance = fitDistanceFor(state.radius); state.distance = clampDistance(state.distance); updateCamera(); }
+  });
+
+  layout(); updateCamera();
+  loadModel((new URLSearchParams(location.search).get('model') || 'skull'));
+  window.__boneViewer = {
+    state: state, camera: camera, pivot: pivot, rotateBy: rotateBy, zoomBy: zoomBy,
+    reset: function () { resetView(true); },
+    setAutoRotate: function (v) { state.autoRotate = !!v; autoBtn.setAttribute('aria-pressed', String(!!v)); mark(); },
+    select: loadModel,
+    radius: function () { return state.radius; }
+  };
+})();
+</script>
+</body>
+</html>
